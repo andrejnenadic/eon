@@ -81,7 +81,7 @@ const       if          continue        import
 var         else        as              struct
 fn          switch      is              enum
 pub         while       defer           unreachable
-return      break       discard
+return      break       discard         test
 ```
 
 Operators
