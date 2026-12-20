@@ -65,8 +65,10 @@ Identifiers
 
 Identifiers name program entities such as variables and types. An identifier is a sequence of one or more letters and digits. The first character in an identifier must be a letter.
 
+A value captured by a pipe declares a special type of identifier which must be preceded by a dollar sign ('$').
+
 ```
-Identifier = letter { letter | ascii_digit } .
+Identifier = [ "$" ] letter { letter | ascii_digit } .
 ```
 
 Some identifiers are predeclared.
@@ -155,13 +157,13 @@ String literals
 
 A string literal represents a string constant obtained from concatenating a sequence of characters. There are two forms: raw string literals and interpreted string literals.
 
-Raw string literals are character sequences between back quotes, as in `foo`. Within the quotes, any character may appear except back quote. The value of a raw string literal is the string composed of the uninterpreted (implicitly ascii-encoded) characters between the quotes; in particular, backslashes have no special meaning and the string may contain newlines. Carriage return characters ('\r') inside raw string literals are discarded from the raw string value.
+Raw string literals are character sequences after double backslashes, as in `\\foo`. After backslashes, any character may appear except back quote. The value of a raw string literal is the string composed of the uninterpreted (implicitly ascii-encoded) characters between the quotes; in particular, backslashes have no special meaning and the string may contain newlines followed by double backslashes. Carriage return characters ('\r') inside raw string literals are discarded from the raw string value.
 
 Interpreted string literals are character sequences between double quotes, as in "bar". Within the quotes, any character may appear except newline and unescaped double quote. The text between the quotes forms the value of the literal, with backslash escapes interpreted as they are in char literals (except that \' is illegal and \" is legal), with the same restrictions.
 
 ```
 string_lit             = raw_string_lit | interpreted_string_lit .
-raw_string_lit         = "`" { ascii_char | newline } "`" .
+raw_string_lit         = "\\" { ascii_char | newline } .
 interpreted_string_lit = `"` { ascii_value | byte_value } `"` .
 ```
 
@@ -1158,8 +1160,8 @@ A *pipe operator* consists of its base form `|>` immediately preceded or followe
 
 ```
 PipeExpr         = Expression PipeOperator ( Expression | ChainEndingStmt ) .
-ChainEndingStmt  = ReturnStmt | BreakStmt | DiscardStmt .
-PipeOperator     = [ "?" | "!" ] [ "$" ] [ "|" ] BasePipe [ ">" ] .
+ChainEndingStmt  = ReturnStmt | BreakStmt | DiscardStmt | UnreachableStmt .
+PipeOperator     = [ "?" | "!" ] [ "$" { letter | ascii_digit } ] [ "|" ] BasePipe [ ">" ] .
 BasePipe         = "|>"
 ```
 
@@ -1177,10 +1179,10 @@ A pipe has a lower precedence than all operators used inside the expression on i
 (3 * 4) |> print(); 
 
 5 - 3 $|> $ * 7 |> print(); // same as:
-((5 - 3) $|> ($ * 7)) |> print();
+((5 - 3) $x|> ($x * 7)) |> print();
 ```
 
-A pipeline can act like a statement if the last thin pipe evaluates to void or leads to a *chain ending statement*, which may be a return, break, or discard statement.
+A pipeline can act like a statement if the last thin pipe evaluates to void or leads to a *chain ending statement*, which may be a return, break, discard, or unreachable statement.
 
 In terms of *modifying the value inside a pipeline*, pipes split into 2 mutually exclusive categories:
 
@@ -1191,7 +1193,7 @@ In terms of *handing the value to the next expression*, pipes split into 3 mutua
 
 -	Forward pipes, which can pass the value inside the pipeline as the first argument of a call expression or as the target of a statement.
 -	Reverse pipes, which can only pass the value inside the pipeline as the last argument of a call expression.
--	Capture pipes, which assign the value inside the pipeline to an identifier `$` made accessible only within the next expression in the pipeline.
+-	Capture pipes, which assign the value inside the pipeline to a newly declared identifier beginning with a `$` followed by the specified name (if one is specified). The new identifier is accessible only within the next expression in the pipeline.
 
 In terms of *nullability*, pipes split into 2 mutually exclusive categories:
 
@@ -1250,6 +1252,8 @@ get_user_cart_by_id(x)                          // may return null
     !|> .{ items: .{}, price: 0 }               // if cart is null, create a default replacement
     |> cart_add_item(item)                      // this returns the added item
     |> discard;                                 // pass the value to discard in order to get the whole pipeline to evaluate to void
+
+5 $five|> $five * 7 |> print_number();          // captures the value 5 as an identifier '$five'
 ```
 
 Import expressions
@@ -1474,13 +1478,56 @@ Capturing may be used in case the conditional expression is either pattern match
 
 An optional *continue expression* may be included in a while statement which executes every time the loop is continued. The `continue` keyword respects this expression.
 
+```
+var i: u32 = 1;
+while (i < 10) : (i++) { // prints 123567
+    print_number(i);
+
+    if (i == 4) {
+        continue;
+    }
+
+    if (i == 8) {
+        break;
+    }
+}
+```
+
 A while statement may include an *else* clause which will be evaluated if the loop terminates by evaluating its condition expression as false.
+
+```
+var i: u32 = 0;
+while (i < 5) : (i++) { // prints 01234HELLO
+    print_number(i);
+} else {
+    print("HELLO");
+}
+```
 
 Executing a break statement from inside a while statement that targets that loop with a value x of type T evaluates the entire while statement to x. If there are paths in which the labeled statement reaches the end without an explicit break with a value of type T and the loop has no else branch, the while statement will evaluate to ?T.
 
 If a while statement contains break statements that target that loop with values x1, x2, ... xn of type T1, T2, ... Tn respectively, and an else clause evaluating to a value x0 of type T0, the while statement will evaluate to an implicitly declared union type `T0 | T1 | T2 | ... Tn`.
 
 If the while statement evaluates to a non void value, the entire statement is considered and treated as an expression.
+
+```
+0 $i|>                                                  // captures 0 as an identifier '$i'
+    while ($i < 10) ($i++) {                            // while either breaks with a valid user or with null (in else) so it is treated as an expression
+        if (user_get_by_id($i)) |user| {
+            break user;
+        }
+    } else {
+        break null;
+    }
+    ?$|> print($.username);                             // prints the username if a user was found
+
+
+0 $i|> while ($i < 5) ($i++) {                          // outer loop, goes from 0 to 5, functionally the same as a "conventional for loop"
+    0 $j|> while ($j < 5) ($j++) {                      // inner loop, same as outer
+        print("*");                                     // this whole thing prints a 5x5 square of stars
+    }
+}
+```
 
 Return statements
 -----------------
@@ -1614,6 +1661,8 @@ An *unreachable statement* represents code that is never supposed to be executed
 In debug mode, reaching an unreachable statement causes a panic.
 
 In release mode, the optimizer uses the assumption that unreachable code will never be hit to perform optimizations.
+
+In test mode, reaching an unreachable statement is considered failing a test. If any value is passed to the unreachable statement via a pipe, it will be logged along with the relevant debug information.
 
 ```
 UnreachableStmt = "unreachable" .
