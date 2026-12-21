@@ -1667,3 +1667,81 @@ In test mode, reaching an unreachable statement is considered failing a test. If
 ```
 UnreachableStmt = "unreachable" .
 ```
+
+Tests
+=====
+
+Eon has first-class support for tests in form of *test mode* which causes only the *main test declaration* to be compiled and executed which may further pull in other tests.
+
+Test declarations
+-----------------
+
+A test declaration consists of a keyword `test`, an optional name written inside an interpreted string literal different from `"*"`, and a block which is executed to determine whether a test has *passed*.
+
+```
+TestDecl = "test" [ interpreted_string_lit ] Block .
+```
+
+A test is considered *passed* if all code within it executes without reaching an unreachable statement and all its *invoked tests* also pass, otherwise it is considered *failed*.
+
+An unnamed test is regarded as the *main test* of the file and is the entry point for its file during test mode.
+
+All named tests within a given file must be explicitly invoked from its main test in order to get executed.
+
+A test can only be declared inside the module block.
+
+```
+fn add_one(x: i32) i32 {
+    return x + 1;
+}
+
+test {
+    if (add_one(52) != 53) unreachable;
+}
+```
+
+Test invocation
+---------------
+
+A test may be *invoked* by using the keyword `test` from within the body of another test.
+
+```
+TestInvocation = [ Expression "::" ] "test" Expression .
+```
+
+Supplying a module (or an expression which resolves to a module) to a test invocation triggers the main test of that module.
+
+A specific named test may be triggered by supplying its name to a test invocation.
+
+All named tests within a module may be triggered by supplying the *wildcard* string (`"*"`) to a test invocation.
+
+Both specific and wildcard test invocations may be used to trigger tests from other modules by using the *qualifying syntax* before the `test` keyword.
+
+```
+test {
+    import "./json_parser.eon" |> test; // run main test inside file "json_parser.eon"
+    (import "./net.eon")::test "network setup"; // run a single test from "net.eon"
+
+    if (os == .linux) {
+        test "*"; // run all tests within this file except the main test
+    }
+    else {
+        test "setup"; // run only setup test
+    }
+}
+
+test "setup" {
+    const queue = import "./mpmc_queue.eon";
+    test queue;
+
+    server_init()
+        !||> unreachable // fail test if setup returns null
+        |> server_with_backlog(queue::queue_init(32))
+        !||> unreachable
+        |> discard;
+}
+
+test "epoll optimization" {
+    if (setup_epoll() == null) unreachable;
+}
+```
